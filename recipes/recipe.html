@@ -111,6 +111,72 @@
     // Store original recipe for scaling calculations
     let originalRecipe = null;
     let currentServings = null;
+    let wakeLock = null;
+
+    async function requestWakeLock() {
+      if (!('wakeLock' in navigator)) {
+        return false;
+      }
+
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => {
+          const toggle = document.getElementById('screenLockToggle');
+          if (toggle) {
+            toggle.checked = false;
+          }
+        });
+        return true;
+      } catch (error) {
+        console.warn('Wake lock request failed:', error);
+        const toggle = document.getElementById('screenLockToggle');
+        if (toggle) {
+          toggle.checked = false;
+        }
+        return false;
+      }
+    }
+
+    async function releaseWakeLock() {
+      if (wakeLock) {
+        try {
+          await wakeLock.release();
+        } catch (error) {
+          console.warn('Wake lock release failed:', error);
+        }
+        wakeLock = null;
+      }
+    }
+
+    async function handleScreenLockToggle() {
+      const toggle = document.getElementById('screenLockToggle');
+      if (!toggle) return;
+
+      if (toggle.checked) {
+        await requestWakeLock();
+      } else {
+        await releaseWakeLock();
+      }
+
+      try {
+        localStorage.setItem('recipe-screen-lock-enabled', String(toggle.checked));
+      } catch (error) {
+        console.warn('Could not persist screen lock preference:', error);
+      }
+    }
+
+    document.addEventListener('visibilitychange', async () => {
+      const toggle = document.getElementById('screenLockToggle');
+      if (!toggle) return;
+
+      if (document.visibilityState === 'visible' && toggle.checked && 'wakeLock' in navigator) {
+        await requestWakeLock();
+      }
+
+      if (document.visibilityState === 'hidden' && wakeLock) {
+        await releaseWakeLock();
+      }
+    });
 
     // Display recipe with proper formatting
     function displayRecipe(recipe) {
@@ -126,24 +192,52 @@
       container.innerHTML = `
         <div class="recipe-detail">
           <div class="recipe-header">
-            <h1>${recipe.name}</h1>
-            <div class="recipe-meta">
-              <span class="prep-time">⏱️ ${recipe.duration} ${recipe.duration === 1 ? 'hour' : 'hours'}</span>
-              <div class="servings-control">
-                <label for="servingsInput">🍽️ Servings:</label>
-                <div class="servings-input-group">
-                  <button onclick="adjustServings(-1)" class="serving-btn">−</button>
-                  <input type="number" id="servingsInput" value="${recipe.servings}" min="1" max="50" onchange="updateServings()">
-                  <button onclick="adjustServings(1)" class="serving-btn">+</button>
+            <div class="recipe-header-grid">
+              <div class="recipe-header-left">
+                <h1>${recipe.name}</h1>
+                <div class="recipe-duration">
+                  <span class="duration-icon">⏱️</span>
+                  <span class="duration-value"><strong>${recipe.duration}</strong> <strong>${recipe.duration === 1 ? 'hour' : 'hours'}</strong></span>
                 </div>
-                <span class="original-servings">(Originally ${recipe.servings})</span>
+                ${recipe.tags ? `
+                  <div class="recipe-tags">
+                    ${recipe.tags.map(tag => `<span class="recipe-tag">${tag}</span>`).join('')}
+                  </div>
+                ` : ''}
+                <hr class="recipe-divider" />
+                <div class="servings-control-box">
+                  <div class="servings-control">
+                    <label for="servingsInput">Servings</label>
+                    <div class="servings-input-group">
+                      <button onclick="adjustServings(-1)" class="serving-btn">−</button>
+                      <input type="number" id="servingsInput" value="${recipe.servings}" min="1" max="50" onchange="updateServings()">
+                      <button onclick="adjustServings(1)" class="serving-btn">+</button>
+                    </div>
+                    <span class="original-servings">(Originally ${recipe.servings})</span>
+                  </div>
+                </div>
+                <div class="screen-lock-control" aria-label="Keep screen on setting">
+                  <label class="screen-lock-label" for="screenLockToggle">
+                    <span class="screen-lock-text">Keep screen on</span>
+                    <span class="screen-lock-switch">
+                      <input type="checkbox" id="screenLockToggle" aria-label="Keep screen on" ${(() => {
+                        try {
+                          return localStorage.getItem('recipe-screen-lock-enabled') === 'true' ? 'checked' : '';
+                        } catch (error) {
+                          return '';
+                        }
+                      })()}>
+                      <span class="screen-lock-slider"></span>
+                    </span>
+                  </label>
+                </div>
               </div>
+              ${recipe.image ? `
+                <div class="recipe-header-right">
+                  <img class="recipe-header-image" src="${recipe.image}" alt="${recipe.name}" />
+                </div>
+              ` : ''}
             </div>
-            ${recipe.tags ? `
-              <div class="recipe-tags">
-                ${recipe.tags.map(tag => `<span class="recipe-tag">${tag}</span>`).join('')}
-              </div>
-            ` : ''}
           </div>
 
           <div class="recipe-content">
@@ -153,6 +247,19 @@
           </div>
         </div>
       `;
+
+      const screenLockToggle = document.getElementById('screenLockToggle');
+      if (screenLockToggle) {
+        if (!('wakeLock' in navigator)) {
+          screenLockToggle.disabled = true;
+          screenLockToggle.title = 'Screen wake lock is not supported in this browser.';
+        } else {
+          screenLockToggle.addEventListener('change', handleScreenLockToggle);
+          if (screenLockToggle.checked) {
+            handleScreenLockToggle();
+          }
+        }
+      }
     }
 
     // Serving size adjustment functions
